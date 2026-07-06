@@ -38,7 +38,6 @@ app.get("/stats/:node?", async (request, reply) => {
     const stats = response.stats.at(-1);
     const memoryUsage = stats.memory.usage / 1_000_000_000 || 0;
     const memoryWorkingSet = stats.memory.working_set / 1_000_000_000 || 0;
-    console.log({spec, stats})
     const memoryLimit =
       (spec.memory.limit - (spec.memory.swap_limit || 0)) / 1_000_000_000 || 0;
 
@@ -66,6 +65,12 @@ app.get("/stats/:node?", async (request, reply) => {
           (memoryLimit > 0
             ? ((memoryUsage / memoryLimit) * 100).toFixed(2)
             : 0) + "%",
+        diskStats: getDiskStats(stats).map((disk) => ({
+          device: disk.device,
+          diskUsage: `${disk.usage.toFixed(2)} GB`,
+          diskCapacity: `${disk.capacity.toFixed(2)} GB`,
+          diskPercentage: disk.percentage.toFixed(2) + "%",
+        })),
         subContainersStats,
       };
     }
@@ -132,27 +137,97 @@ app.get("/check-memory/:threshold/:node?", async (request, reply) => {
     }
   } catch (error) {
     app.log.error(
-      `[${request.params.node.toUpperCase()}]Error checking memory threshold:`,
+      `[${request.params.node?.toUpperCase() || ""}]Error checking memory threshold:`,
       error.message,
     );
     reply.code(500).send({ error: "Error checking memory threshold" });
   }
 });
 
-async function getSubContainerStats(memoryLimit, node = null) {
-  let fetchUrl = `${settings.monitoringDashboard.baseUrl}/api/${settings.cAdvisor.apiVersion}/subcontainers/`;
-  if (node) {
-    fetchUrl = `${settings.monitoringDashboard.baseUrl.replace("monitoring-dashboard", `monitoring-dashboard-${request.params.node}`)}/api/${settings.cAdvisor.apiVersion}/subcontainers/`;
+app.get("/check-disk/:threshold/:node?", async (request, reply) => {
+  let fetchUrl = `${settings.monitoringDashboard.baseUrl}/api/${settings.cAdvisor.apiVersion}/containers/`;
+  if (request.params.node) {
+    fetchUrl = `${settings.monitoringDashboard.baseUrl.replace("monitoring-dashboard", `monitoring-dashboard-${request.params.node}`)}/api/${settings.cAdvisor.apiVersion}/containers/`;
   }
 
-  const subContainers = await fetch.get(fetchUrl,
-    {
+  try {
+    const threshold = parseFloat(request.params.threshold);
+    const response = await fetch.get(fetchUrl, {
       auth: {
         username: settings.basicAuth.username,
         password: settings.basicAuth.password,
       },
+    });
+    const stats = response.stats.at(-1);
+    const diskStats = getDiskStats(stats);
+
+    if (diskStats.length === 0) {
+      app.log.error(
+        `[${request.params.node?.toUpperCase() || ""}] No filesystem stats available, check cadvisor disk metrics`,
+      );
+      return reply.code(500).send({ error: "No filesystem stats available" });
+    }
+
+    const exceedingDisks = diskStats.filter(
+      (disk) => disk.percentage > threshold,
+    );
+    diskStats.forEach((disk) => {
+      app.log.info(
+        `[${request.params.node?.toUpperCase() || ""}] Current Stats, device: ${disk.device}, disk_usage: ${disk.usage.toFixed(2)}G, disk_capacity: ${disk.capacity.toFixed(2)}G, disk_percentage: ${disk.percentage.toFixed(2)}%`,
+      );
+    });
+
+    if (exceedingDisks.length > 0) {
+      reply.send({
+        status: "DOWN",
+        message: `Disk usage is above threshold of ${threshold}%`,
+        details: { diskStats },
+      });
+    } else {
+      reply.send({
+        status: "UP",
+        message: `Disk usage is below threshold of ${threshold}%`,
+        details: { diskStats },
+      });
+    }
+  } catch (error) {
+    app.log.error(
+      `[${request.params.node?.toUpperCase() || ""}]Error checking disk threshold:`,
+      error.message,
+    );
+    reply.code(500).send({ error: "Error checking disk threshold" });
+  }
+});
+
+function getDiskStats(stats) {
+  return (stats.filesystem || [])
+    .filter((fs) => /^\/dev\/(sd|nvme|md|vd|xvd|hd)/.test(fs.device))
+    .filter((fs) => fs.capacity > 2_000_000_000)
+    .map((fs) => {
+      const usage = fs.usage / 1_000_000_000 || 0;
+      const capacity = fs.capacity / 1_000_000_000 || 0;
+      return {
+        device: fs.device,
+        usage,
+        capacity,
+        percentage: capacity > 0 ? (usage / capacity) * 100 : 0,
+      };
+    })
+    .sort((a, b) => b.percentage - a.percentage);
+}
+
+async function getSubContainerStats(memoryLimit, node = null) {
+  let fetchUrl = `${settings.monitoringDashboard.baseUrl}/api/${settings.cAdvisor.apiVersion}/subcontainers/`;
+  if (node) {
+    fetchUrl = `${settings.monitoringDashboard.baseUrl.replace("monitoring-dashboard", `monitoring-dashboard-${node}`)}/api/${settings.cAdvisor.apiVersion}/subcontainers/`;
+  }
+
+  const subContainers = await fetch.get(fetchUrl, {
+    auth: {
+      username: settings.basicAuth.username,
+      password: settings.basicAuth.password,
     },
-  );
+  });
 
   const subContainersStats = subContainers.reduce((acc, sc) => {
     if (sc.aliases?.[0]) {
