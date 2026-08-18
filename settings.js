@@ -17,7 +17,7 @@ export default {
     minimumLevel: process.env.LOGGER_MIN_LEVEL || "info",
   },
   monitoringDashboard: {
-    baseUrl: process.env.MONITORING_DASHBOARD_BASE_URL,
+    localUrl: process.env.CADVISOR_LOCAL_URL,
   },
   cAdvisor: {
     apiVersion: process.env.CADVISOR_API_VERSION || "v1.3"

@@ -20,11 +20,26 @@ const app = fastify({
   },
 });
 
+/**
+ * @param {"containers"|"subcontainers"} resource
+ * @param {string?} node
+ * @returns {string}
+ */
+function cAdvisorUrl(resource, node) {
+  const baseUrl =
+    node ?
+      settings.monitoringDashboard.baseUrl.replace(
+        "monitoring-dashboard",
+        `monitoring-dashboard-${node}`,
+      )
+    : settings.monitoringDashboard.localUrl ||
+      settings.monitoringDashboard.baseUrl;
+
+  return `${baseUrl}/api/${settings.cAdvisor.apiVersion}/${resource}/`;
+}
+
 app.get("/stats/:node?", async (request, reply) => {
-  let fetchUrl = `${settings.monitoringDashboard.baseUrl}/api/${settings.cAdvisor.apiVersion}/containers/`;
-  if (request.params.node) {
-    fetchUrl = `${settings.monitoringDashboard.baseUrl.replace("monitoring-dashboard", `monitoring-dashboard-${request.params.node}`)}/api/${settings.cAdvisor.apiVersion}/containers/`;
-  }
+  const fetchUrl = cAdvisorUrl("containers", request.params.node);
 
   try {
     const response = await fetch.get(fetchUrl, {
@@ -83,10 +98,7 @@ app.get("/stats/:node?", async (request, reply) => {
 });
 
 app.get("/check-memory/:threshold/:node?", async (request, reply) => {
-  let fetchUrl = `${settings.monitoringDashboard.baseUrl}/api/${settings.cAdvisor.apiVersion}/containers/`;
-  if (request.params.node) {
-    fetchUrl = `${settings.monitoringDashboard.baseUrl.replace("monitoring-dashboard", `monitoring-dashboard-${request.params.node}`)}/api/${settings.cAdvisor.apiVersion}/containers/`;
-  }
+  const fetchUrl = cAdvisorUrl("containers", request.params.node);
 
   try {
     const threshold = parseFloat(request.params.threshold);
@@ -145,10 +157,7 @@ app.get("/check-memory/:threshold/:node?", async (request, reply) => {
 });
 
 app.get("/check-disk/:threshold/:node?", async (request, reply) => {
-  let fetchUrl = `${settings.monitoringDashboard.baseUrl}/api/${settings.cAdvisor.apiVersion}/containers/`;
-  if (request.params.node) {
-    fetchUrl = `${settings.monitoringDashboard.baseUrl.replace("monitoring-dashboard", `monitoring-dashboard-${request.params.node}`)}/api/${settings.cAdvisor.apiVersion}/containers/`;
-  }
+  const fetchUrl = cAdvisorUrl("containers", request.params.node);
 
   try {
     const threshold = parseFloat(request.params.threshold);
@@ -217,10 +226,7 @@ function getDiskStats(stats) {
 }
 
 async function getSubContainerStats(memoryLimit, node = null) {
-  let fetchUrl = `${settings.monitoringDashboard.baseUrl}/api/${settings.cAdvisor.apiVersion}/subcontainers/`;
-  if (node) {
-    fetchUrl = `${settings.monitoringDashboard.baseUrl.replace("monitoring-dashboard", `monitoring-dashboard-${node}`)}/api/${settings.cAdvisor.apiVersion}/subcontainers/`;
-  }
+  const fetchUrl = cAdvisorUrl("subcontainers", node);
 
   const subContainers = await fetch.get(fetchUrl, {
     auth: {
