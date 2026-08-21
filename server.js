@@ -26,16 +26,21 @@ const app = fastify({
  * @returns {string}
  */
 function cAdvisorUrl(resource, node) {
-  const baseUrl =
-    node ?
-      settings.monitoringDashboard.baseUrl.replace(
-        "monitoring-dashboard",
-        `monitoring-dashboard-${node}`,
-      )
-    : settings.monitoringDashboard.localUrl ||
-      settings.monitoringDashboard.baseUrl;
+  const { baseUrl, localUrl } = settings.monitoringDashboard;
+  const rootUrl = localUrl || baseUrl;
 
-  return `${baseUrl}/api/${settings.cAdvisor.apiVersion}/${resource}/`;
+  if (!rootUrl) {
+    throw new Error(
+      "No cAdvisor URL configured, set CADVISOR_LOCAL_URL or MONITORING_DASHBOARD_BASE_URL",
+    );
+  }
+
+  const url =
+    node ?
+      rootUrl.replace("monitoring-dashboard", `monitoring-dashboard-${node}`)
+    : rootUrl;
+
+  return `${url}/api/${settings.cAdvisor.apiVersion}/${resource}/`;
 }
 
 app.get("/stats/:node?", async (request, reply) => {
